@@ -404,25 +404,32 @@ class XGrammarLogitsProcessor:
           but separate state"""
         new_processor = XGrammarLogitsProcessor(self.config, self.reasoner)
 
+        # Copy simple attributes first
+        new_processor.batch_size = self.batch_size
+        
         # Share the compiled grammar context (immutable after compilation)
         new_processor.ctx = self.ctx
 
-        # Create fresh matchers for the new sequence
+        # CRITICAL FIX FOR CONCURRENCY BUG:
+        # Create completely fresh per-sequence state with NO shared references.
+        # Under high concurrency (e.g., high semaphore values, thread pools),
+        # sharing the token_bitmask or matchers causes race conditions where
+        # multiple threads modify the same memory, resulting in gibberish output.
         if self.ctx is not None:
+            # Create brand new matchers (each has independent internal state)
             new_processor.matchers = [
                 xgr.GrammarMatcher(self.ctx) for _ in range(self.batch_size)
             ]
-
-        # Allocate new token bitmask for this clone to avoid shring 
-        # between concurrent requests, The previous code might have a bug where
-        # the bitmask was shared, causing issues under high concurrency.
-        if hasattr(self, 'token_bitmask') and self.token_bitmask is not None:
+            # Allocate a BRAND NEW token_bitmask tensor with fresh memory
+            # This is the key fix: do NOT copy or reference the old bitmask
             new_processor.token_bitmask = xgr.allocate_token_bitmask(
                 self.batch_size, self.tokenizer_info.vocab_size)
+        else:
+            # Ensure these are properly initialized even if ctx is None
+            new_processor.matchers = []
+            new_processor.token_bitmask = None
 
-        # Copy simple attributes
-        new_processor.batch_size = self.batch_size
-        # Reset prefilled state for new sequence
+        # Reset prefilled state for new sequence (must start fresh)
         new_processor.prefilled = False
 
         return new_processor

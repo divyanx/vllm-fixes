@@ -246,11 +246,14 @@ class Scheduler(SchedulerInterface):
             # Schedule the request.
             scheduled_running_reqs.append(request)
             if request.use_structured_output:
-                # PERF: in case of chunked prefill,
-                # request might not include any new tokens.
-                # Therefore, we might introduce some additional
-                # cycle to fill in the bitmask, which could be a big no-op.
-                structured_output_request_ids[request.request_id] = req_index
+                # Only add requests that still need masking. Once the
+                # grammar is terminated for a request, do not include it
+                # so we avoid applying a stale mask row.
+                structured_output_req = request.structured_output_request
+                if (structured_output_req is not None
+                        and structured_output_req.grammar is not None
+                        and not structured_output_req.grammar.is_terminated()):
+                    structured_output_request_ids[request.request_id] = req_index
             req_to_new_block_ids[request.request_id] = [
                 b.block_id for b in new_blocks
             ]
@@ -380,8 +383,13 @@ class Scheduler(SchedulerInterface):
 
                 self.waiting.popleft()
                 if request.use_structured_output:
-                    structured_output_request_ids[
-                        request.request_id] = req_index
+                    structured_output_req = request.structured_output_request
+                    if (structured_output_req is not None
+                            and structured_output_req.grammar is not None
+                            and not structured_output_req.grammar
+                            .is_terminated()):
+                        structured_output_request_ids[
+                            request.request_id] = req_index
                 req_index += 1
                 self.running.append(request)
                 if self.log_stats:
