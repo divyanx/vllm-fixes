@@ -413,9 +413,12 @@ class XGrammarLogitsProcessor:
                 xgr.GrammarMatcher(self.ctx) for _ in range(self.batch_size)
             ]
 
-        # Create a new token bitmask with the same size
+        # Allocate new token bitmask for this clone to avoid shring 
+        # between concurrent requests, The previous code might have a bug where
+        # the bitmask was shared, causing issues under high concurrency.
         if hasattr(self, 'token_bitmask') and self.token_bitmask is not None:
-            new_processor.token_bitmask = self.token_bitmask
+            new_processor.token_bitmask = xgr.allocate_token_bitmask(
+                self.batch_size, self.tokenizer_info.vocab_size)
 
         # Copy simple attributes
         new_processor.batch_size = self.batch_size
